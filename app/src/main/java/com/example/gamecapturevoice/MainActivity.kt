@@ -7,6 +7,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,7 +16,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
@@ -48,6 +55,9 @@ private fun CaptureScreen() {
     var sourceText by remember { mutableStateOf("") }
     var translatedText by remember { mutableStateOf("") }
     var speechMode by remember { mutableStateOf("По очереди") }
+    var selectingArea by remember { mutableStateOf(false) }
+    var selectionRect by remember { mutableStateOf(Rect(0.05f, 0.70f, 0.95f, 0.98f)) }
+    var dragStart by remember { mutableStateOf(Offset.Zero) }
     val subtitleHistory = remember { mutableStateListOf<String>() }
     val pendingSpeech = remember { mutableStateListOf<String>() }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
@@ -124,12 +134,63 @@ private fun CaptureScreen() {
                         if (cameraState.modes.isEmpty()) {
                             Text("Нет поддерживаемых режимов видео.", color = Color(0xFFFF8A80))
                         } else {
-                            UvcCameraPreview(
-                                camera = cameraState.camera,
-                                modifier = Modifier.fillMaxWidth().background(Color.Black),
-                                requestedMode = cameraState.modes.first(),
-                                onError = { _, error -> status = "Ошибка видео: \${error.message ?: error.javaClass.simpleName}" },
-                                onTextureViewCreated = { view -> previewView = view }
+                            BoxWithConstraints(
+                                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                            ) {
+                                UvcCameraPreview(
+                                    camera = cameraState.camera,
+                                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                                    requestedMode = cameraState.modes.first(),
+                                    onError = { _, error -> status = "Ошибка видео: ${error.message ?: error.javaClass.simpleName}" },
+                                    onTextureViewCreated = { view -> previewView = view }
+                                )
+                                Canvas(
+                                    modifier = Modifier.fillMaxSize().pointerInput(selectingArea) {
+                                        if (selectingArea) {
+                                            detectDragGestures(
+                                                onDragStart = { point ->
+                                                    dragStart = Offset(
+                                                        (point.x / size.width).coerceIn(0f, 1f),
+                                                        (point.y / size.height).coerceIn(0f, 1f)
+                                                    )
+                                                    selectionRect = Rect(dragStart.x, dragStart.y, dragStart.x, dragStart.y)
+                                                },
+                                                onDrag = { change, _ ->
+                                                    val x = (change.position.x / size.width).coerceIn(0f, 1f)
+                                                    val y = (change.position.y / size.height).coerceIn(0f, 1f)
+                                                    selectionRect = Rect(
+                                                        minOf(dragStart.x, x), minOf(dragStart.y, y),
+                                                        maxOf(dragStart.x, x), maxOf(dragStart.y, y)
+                                                    )
+                                                },
+                                                onDragEnd = { selectingArea = false }
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    drawRect(
+                                        color = if (selectingArea) Color.Yellow else Color(0xFF55E6A5),
+                                        topLeft = Offset(selectionRect.left * size.width, selectionRect.top * size.height),
+                                        size = Size(
+                                            (selectionRect.right - selectionRect.left) * size.width,
+                                            (selectionRect.bottom - selectionRect.top) * size.height
+                                        ),
+                                        style = Stroke(width = 4.dp.toPx())
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { selectingArea = true }) { Text("Выделить область") }
+                                OutlinedButton(onClick = {
+                                    selectionRect = Rect(0.05f, 0.70f, 0.95f, 0.98f)
+                                    selectingArea = false
+                                }) { Text("Сбросить") }
+                            }
+                            Text(
+                                if (selectingArea) "Проведи пальцем по превью, чтобы выделить субтитры"
+                                else "OCR читает только внутри зелёной рамки",
+                                color = Color(0xFFAFBED0),
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
                         Button(
@@ -198,8 +259,11 @@ private fun CaptureScreen() {
             while (reading) {
                 val frame = withContext(Dispatchers.Default) { previewView?.getBitmap(960, 540) }
                 if (frame != null) {
-                    val top = (frame.height * 0.30f).toInt()
-                    val crop = Bitmap.createBitmap(frame, 0, top, frame.width, (frame.height-top).coerceAtLeast(1))
+                    val left = (selectionRect.left * frame.width).toInt().coerceIn(0, frame.width - 1)
+                    val top = (selectionRect.top * frame.height).toInt().coerceIn(0, frame.height - 1)
+                    val right = (selectionRect.right * frame.width).toInt().coerceIn(left + 1, frame.width)
+                    val bottom = (selectionRect.bottom * frame.height).toInt().coerceIn(top + 1, frame.height)
+                    val crop = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
                     frame.recycle()
                     try {
                         val text = withContext(Dispatchers.Default) {
