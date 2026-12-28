@@ -268,8 +268,9 @@ private fun CaptureScreen() {
                     var prepared: Bitmap? = null
                     try {
                         val text = withContext(Dispatchers.Default) {
-                            prepared = prepareOcrBitmap(crop)
-                            api.setImage(prepared)
+                            val processed = prepareOcrBitmap(crop)
+                            prepared = processed
+                            api.setImage(processed)
                             api.getUTF8Text().orEmpty().replace(Regex("\\s+"), " ").trim()
                         }
                         sourceText = text
@@ -312,6 +313,8 @@ private fun CaptureScreen() {
             tess?.recycle()
         }
     }
+}
+
 private fun prepareOcrBitmap(source: Bitmap): Bitmap {
     val width = source.width
     val height = source.height
@@ -331,6 +334,4 @@ private fun prepareOcrBitmap(source: Bitmap): Bitmap {
     val scaled = Bitmap.createScaledBitmap(grayBitmap, width * 2, height * 2, true)
     if (scaled !== grayBitmap) grayBitmap.recycle()
     return scaled
-}
-
 }
