@@ -20,7 +20,7 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
-import com.google.mlkit.nl.translate.DownloadConditions
+import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -191,7 +191,7 @@ private fun CaptureScreen() {
                     try {
                         val result = recognizer.process(InputImage.fromBitmap(subtitleFrame, 0)).await()
                         val text = result.textBlocks.joinToString(" ") { it.text }
-                            .replace(Regex("\\\\s+"), " ").trim()
+                            .replace(Regex("\\s+"), " ").trim()
                         if (text.length >= 3) {
                             if (text == candidate) stableFrames++ else {
                                 candidate = text
