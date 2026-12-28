@@ -255,7 +255,7 @@ private fun CaptureScreen() {
             status = "Распознаю русские субтитры"
             var candidate = ""
             var stable = 0
-            var lastSpoken = ""
+            var lastDetected = ""
             while (reading) {
                 val frame = withContext(Dispatchers.Default) { previewView?.getBitmap(960, 540) }
                 if (frame != null) {
@@ -265,31 +265,42 @@ private fun CaptureScreen() {
                     val bottom = (selectionRect.bottom * frame.height).toInt().coerceIn(top + 1, frame.height)
                     val crop = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
                     frame.recycle()
+                    var prepared: Bitmap? = null
                     try {
                         val text = withContext(Dispatchers.Default) {
-                            api.setImage(crop)
+                            prepared = prepareOcrBitmap(crop)
+                            api.setImage(prepared)
                             api.getUTF8Text().orEmpty().replace(Regex("\\s+"), " ").trim()
                         }
                         sourceText = text
                         if (text.length >= 2) {
                             if (text == candidate) stable++ else { candidate = text; stable = 1 }
-                            if (stable >= 2 && text != lastSpoken) {
+                            if (stable >= 2 && text != lastDetected) {
                                 translatedText = text
-                                tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "subtitle_\${System.currentTimeMillis()}")
-                                lastSpoken = text
-                                status = "Озвучиваю русские субтитры"
+                                if (subtitleHistory.lastOrNull() != text) {
+                                    subtitleHistory.add(0, text)
+                                    if (subtitleHistory.size > 100) subtitleHistory.removeAt(subtitleHistory.lastIndex)
+                                }
+                                if (speechMode == "Последняя фраза") pendingSpeech.clear()
+                                pendingSpeech.add(text)
+                                lastDetected = text
+                                status = "Распознано, ожидает озвучки"
                             }
                         } else {
                             candidate = ""
                             stable = 0
+                            lastDetected = ""
                             sourceText = ""
                             status = "Ищу субтитры…"
                         }
-                    } finally { crop.recycle() }
+                    } finally {
+                        prepared?.recycle()
+                        crop.recycle()
+                    }
                 } else status = "Не удаётся получить кадр с камеры"
                 if (pendingSpeech.isNotEmpty() && tts?.isSpeaking != true) {
                     val next = pendingSpeech.removeAt(0)
-                    tts?.speak(next, TextToSpeech.QUEUE_FLUSH, null, "subtitle_${System.currentTimeMillis()}")
+                    tts?.speak(next, TextToSpeech.QUEUE_ADD, null, "subtitle_${System.currentTimeMillis()}")
                     status = "Озвучиваю русские субтитры"
                 }
                 delay(250)
@@ -301,4 +312,25 @@ private fun CaptureScreen() {
             tess?.recycle()
         }
     }
+private fun prepareOcrBitmap(source: Bitmap): Bitmap {
+    val width = source.width
+    val height = source.height
+    val pixels = IntArray(width * height)
+    source.getPixels(pixels, 0, width, 0, 0, width, height)
+    for (i in pixels.indices) {
+        val pixel = pixels[i]
+        val r = android.graphics.Color.red(pixel)
+        val g = android.graphics.Color.green(pixel)
+        val b = android.graphics.Color.blue(pixel)
+        val gray = ((r * 299 + g * 587 + b * 114) / 1000)
+        val enhanced = (((gray - 128) * 1.45f + 128).toInt()).coerceIn(0, 255)
+        pixels[i] = android.graphics.Color.rgb(enhanced, enhanced, enhanced)
+    }
+    val grayBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    grayBitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+    val scaled = Bitmap.createScaledBitmap(grayBitmap, width * 2, height * 2, true)
+    if (scaled !== grayBitmap) grayBitmap.recycle()
+    return scaled
+}
+
 }
