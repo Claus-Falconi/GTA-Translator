@@ -16,17 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.Translator
-import com.google.mlkit.nl.translate.TranslatorOptions
-import com.google.mlkit.common.model.DownloadConditions
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.googlecode.tesseract.android.TessBaseAPI
+import java.io.File
+import java.net.URL
 import com.mikimn.droiduvc.compose.*
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.tasks.await
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -168,66 +162,63 @@ private fun CaptureScreen() {
             if (reading && !ttsReady) status = "Ожидаю готовности русского голоса…"
             return@LaunchedEffect
         }
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        val translatorOptions = TranslatorOptions.Builder()
-            .setSourceLanguage(TranslateLanguage.ENGLISH)
-            .setTargetLanguage(TranslateLanguage.RUSSIAN).build()
-        val translator: Translator = Translation.getClient(translatorOptions)
-        var lastSpoken = ""
-        var candidate = ""
-        var stableFrames = 0
+        var tess: TessBaseAPI? = null
         try {
-            status = "Загружаю модель перевода…"
-            translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-            status = "Слушаю субтитры"
+            val root = File(context.filesDir, "tesseract")
+            val data = File(root, "tessdata")
+            data.mkdirs()
+            val rus = File(data, "rus.traineddata")
+            if (!rus.exists() || rus.length() < 1_000_000L) {
+                status = "Загружаю русскую модель распознавания…"
+                withContext(Dispatchers.IO) {
+                    URL("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata").openStream().use { input ->
+                        rus.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+            val api = TessBaseAPI()
+            tess = api
+            if (!api.init(root.absolutePath, "rus")) error("Не удалось загрузить русскую OCR-модель")
+            api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
+            status = "Распознаю русские субтитры"
+            var candidate = ""
+            var stable = 0
+            var lastSpoken = ""
             while (reading) {
-                val frame = previewView?.getBitmap(960, 540)
+                val frame = withContext(Dispatchers.Default) { previewView?.getBitmap(960, 540) }
                 if (frame != null) {
                     val top = (frame.height * 0.30f).toInt()
-                    val subtitleFrame = Bitmap.createBitmap(
-                        frame, 0, top, frame.width, (frame.height - top).coerceAtLeast(1)
-                    )
+                    val crop = Bitmap.createBitmap(frame, 0, top, frame.width, (frame.height-top).coerceAtLeast(1))
                     frame.recycle()
                     try {
-                        val result = recognizer.process(InputImage.fromBitmap(subtitleFrame, 0)).await()
-                        val text = result.textBlocks.joinToString(" ") { it.text }
-                            .replace(Regex("\\s+"), " ").trim()
-                        if (text.length >= 3) {
-                            if (text == candidate) stableFrames++ else {
-                                candidate = text
-                                stableFrames = 1
-                            }
-                            if (stableFrames >= 2 && text != lastSpoken) {
-                                sourceText = text
-                                status = "Перевожу…"
-                                val russian = translator.translate(text).await()
-                                translatedText = russian
-                                if (reading && russian.isNotBlank()) {
-                                    tts?.speak(russian, TextToSpeech.QUEUE_FLUSH, null, "game_subtitle")
-                                    lastSpoken = text
-                                }
-                                status = "Слушаю субтитры"
+                        val text = withContext(Dispatchers.Default) {
+                            api.setImage(crop)
+                            api.getUTF8Text().orEmpty().replace(Regex("\\s+"), " ").trim()
+                        }
+                        sourceText = text
+                        if (text.length >= 2) {
+                            if (text == candidate) stable++ else { candidate = text; stable = 1 }
+                            if (stable >= 2 && text != lastSpoken) {
+                                translatedText = text
+                                tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "subtitle_\${System.currentTimeMillis()}")
+                                lastSpoken = text
+                                status = "Озвучиваю русские субтитры"
                             }
                         } else {
-                            stableFrames = 0
                             candidate = ""
+                            stable = 0
                             sourceText = ""
-                            status = "Кадр получен, ищу субтитры…"
+                            status = "Ищу субтитры…"
                         }
-                    } finally {
-                        subtitleFrame.recycle()
-                    }
-                } else {
-                    status = "Не удаётся получить кадр с камеры"
-                }
-                delay(450)
+                    } finally { crop.recycle() }
+                } else status = "Не удаётся получить кадр с камеры"
+                delay(250)
             }
         } catch (error: Exception) {
             status = "Ошибка обработки: \${error.message ?: error.javaClass.simpleName}"
             reading = false
         } finally {
-            recognizer.close()
-            translator.close()
+            tess?.recycle()
         }
     }
 }
