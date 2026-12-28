@@ -286,7 +286,7 @@ private fun CaptureScreen() {
                             prepared = processed
                             api.setImage(processed)
                             val recognized = api.getUTF8Text().orEmpty().replace(Regex("\\s+"), " ").trim()
-                            recognized to api.meanConfidence
+                            recognized to api.meanConfidence()
                         }
                         val text = ocrResult.first
                         ocrConfidence = ocrResult.second
