@@ -281,15 +281,15 @@ private fun CaptureScreen() {
                     frame.recycle()
                     var prepared: Bitmap? = null
                     try {
-                        val text = withContext(Dispatchers.Default) {
+                        val ocrResult = withContext(Dispatchers.Default) {
                             val processed = prepareOcrBitmap(crop)
                             prepared = processed
                             api.setImage(processed)
                             val recognized = api.getUTF8Text().orEmpty().replace(Regex("\\s+"), " ").trim()
                             recognized to api.meanConfidence
                         }
-                        val text = text.first
-                        ocrConfidence = text.second
+                        val text = ocrResult.first
+                        ocrConfidence = ocrResult.second
                         sourceText = text
                         if (isUsableSubtitle(text, ocrConfidence)) {
                             if (text == candidate) stable++ else { candidate = text; stable = 1 }
