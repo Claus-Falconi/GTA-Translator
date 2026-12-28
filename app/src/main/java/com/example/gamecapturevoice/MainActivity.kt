@@ -63,7 +63,7 @@ private fun CaptureScreen() {
     val pendingSpeech = remember { mutableStateListOf<String>() }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
-    var speechBusy by remember { mutableStateOf(false) }
+    var activeUtteranceId by remember { mutableStateOf<String?>(null) }
     var ocrConfidence by remember { mutableStateOf(0) }
     val currentSpeechMode by rememberUpdatedState(speechMode)
     val currentSelectionRect by rememberUpdatedState(selectionRect)
@@ -72,17 +72,33 @@ private fun CaptureScreen() {
     DisposableEffect(context) {
         lateinit var engine: TextToSpeech
         engine = TextToSpeech(context) { result ->
-            ttsReady = result == TextToSpeech.SUCCESS
             if (result == TextToSpeech.SUCCESS) {
-                engine.language = Locale("ru", "RU")
-                engine.setSpeechRate(1.05f)
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) { speechBusy = true }
-                    override fun onDone(utteranceId: String?) { speechBusy = false }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) { speechBusy = false }
-                    override fun onError(utteranceId: String?, errorCode: Int) { speechBusy = false }
-                })
+                val languageResult = engine.setLanguage(Locale("ru", "RU"))
+                if (languageResult >= TextToSpeech.LANG_AVAILABLE) {
+                    engine.setSpeechRate(1.05f)
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) { }
+                        override fun onDone(utteranceId: String?) {
+                            if (activeUtteranceId == utteranceId) activeUtteranceId = null
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            if (activeUtteranceId == utteranceId) activeUtteranceId = null
+                        }
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            if (activeUtteranceId == utteranceId) activeUtteranceId = null
+                            status = "Ошибка русского TTS (код $errorCode)"
+                        }
+                    })
+                    ttsReady = true
+                    status = "Русский голос готов"
+                } else {
+                    ttsReady = false
+                    status = "Русский голос недоступен. Установи русский голос в настройках TTS телефона."
+                }
+            } else {
+                ttsReady = false
+                status = "Не удалось запустить синтез речи"
             }
         }
         tts = engine
@@ -91,6 +107,7 @@ private fun CaptureScreen() {
             engine.shutdown()
             tts = null
             ttsReady = false
+            activeUtteranceId = null
         }
     }
 
@@ -212,6 +229,8 @@ private fun CaptureScreen() {
                                 else {
                                     status = "Остановлено"
                                     tts?.stop()
+                                    pendingSpeech.clear()
+                                    activeUtteranceId = null
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -244,7 +263,7 @@ private fun CaptureScreen() {
 
     LaunchedEffect(reading, previewView, ttsReady, device?.deviceId) {
         if (!reading || previewView == null || !ttsReady) {
-            if (reading && !ttsReady) status = "Ожидаю готовности русского голоса…"
+            if (reading && !ttsReady) status = "Ожидаю русский голос TTS…"
             return@LaunchedEffect
         }
         var tess: TessBaseAPI? = null
@@ -269,67 +288,106 @@ private fun CaptureScreen() {
             var candidate = ""
             var stable = 0
             var lastDetected = ""
+            var previousRoiPixels: IntArray? = null
+            fun acceptSubtitle(text: String) {
+                translatedText = text
+                if (subtitleHistory.lastOrNull() != text) {
+                    subtitleHistory.add(0, text)
+                    if (subtitleHistory.size > 100) subtitleHistory.removeAt(subtitleHistory.lastIndex)
+                }
+                if (currentSpeechMode == "Последняя фраза") pendingSpeech.clear()
+                pendingSpeech.add(text)
+                status = "Распознано — добавлено в очередь"
+            }
+
             while (reading) {
                 val frame = withContext(Dispatchers.Default) { previewView?.getBitmap(960, 540) }
                 if (frame != null) {
-                    val roi = currentSelectionRect
-                    val left = (roi.left * frame.width).toInt().coerceIn(0, frame.width - 1)
-                    val top = (roi.top * frame.height).toInt().coerceIn(0, frame.height - 1)
-                    val right = (roi.right * frame.width).toInt().coerceIn(left + 1, frame.width)
-                    val bottom = (roi.bottom * frame.height).toInt().coerceIn(top + 1, frame.height)
-                    val crop = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
-                    frame.recycle()
-                    var prepared: Bitmap? = null
                     try {
-                        val ocrResult = withContext(Dispatchers.Default) {
-                            val processed = prepareOcrBitmap(crop)
-                            prepared = processed
-                            api.setImage(processed)
-                            val recognized = api.getUTF8Text().orEmpty().replace(Regex("\\s+"), " ").trim()
-                            recognized to api.meanConfidence()
-                        }
-                        val text = ocrResult.first
-                        ocrConfidence = ocrResult.second
-                        sourceText = text
-                        if (isUsableSubtitle(text, ocrConfidence)) {
-                            if (text == candidate) stable++ else { candidate = text; stable = 1 }
-                            if (stable >= 2 && text != lastDetected) {
-                                translatedText = text
-                                if (subtitleHistory.lastOrNull() != text) {
-                                    subtitleHistory.add(0, text)
-                                    if (subtitleHistory.size > 100) subtitleHistory.removeAt(subtitleHistory.lastIndex)
+                        val roi = currentSelectionRect
+                        val left = (roi.left * frame.width).toInt().coerceIn(0, frame.width - 1)
+                        val top = (roi.top * frame.height).toInt().coerceIn(0, frame.height - 1)
+                        val right = (roi.right * frame.width).toInt().coerceIn(left + 1, frame.width)
+                        val bottom = (roi.bottom * frame.height).toInt().coerceIn(top + 1, frame.height)
+                        val roiWidth = right - left
+                        val roiHeight = bottom - top
+                        val roiPixels = IntArray(roiWidth * roiHeight)
+                        frame.getPixels(roiPixels, 0, roiWidth, left, top, roiWidth, roiHeight)
+                        val unchanged = previousRoiPixels?.contentEquals(roiPixels) == true
+
+                        if (unchanged) {
+                            // Confirm a candidate across consecutive samples without rerunning OCR.
+                            if (candidate.isNotBlank() && candidate != lastDetected) {
+                                stable++
+                                if (stable >= 2) {
+                                    acceptSubtitle(candidate)
+                                    lastDetected = candidate
                                 }
-                                if (currentSpeechMode == "Последняя фраза") pendingSpeech.clear()
-                                pendingSpeech.add(text)
-                                lastDetected = text
-                                status = "Распознано, ожидает озвучки"
                             }
                         } else {
-                            candidate = ""
-                            stable = 0
-                            if (text.isBlank()) {
-                                lastDetected = ""
-                                status = "Ищу субтитры…"
-                            } else {
-                                status = "Текст сомнительный — пропускаю"
+                            previousRoiPixels = roiPixels
+                            val crop = Bitmap.createBitmap(frame, left, top, roiWidth, roiHeight)
+                            var prepared: Bitmap? = null
+                            try {
+                                val result = withContext(Dispatchers.Default) {
+                                    val processed = prepareOcrBitmap(crop)
+                                    prepared = processed
+                                    api.setImage(processed)
+                                    val recognized = api.getUTF8Text().orEmpty()
+                                        .replace(Regex("\\s+"), " ").trim()
+                                    recognized to api.meanConfidence()
+                                }
+                                val text = result.first
+                                sourceText = text
+                                ocrConfidence = result.second
+                                if (isUsableSubtitle(text, result.second)) {
+                                    if (text == candidate) stable++ else {
+                                        candidate = text
+                                        stable = 1
+                                    }
+                                    if (stable >= 2 && text != lastDetected) {
+                                        acceptSubtitle(text)
+                                        lastDetected = text
+                                    }
+                                } else {
+                                    candidate = ""
+                                    stable = 0
+                                    if (text.isBlank()) {
+                                        lastDetected = ""
+                                        status = "Ищу субтитры…"
+                                    } else {
+                                        status = "Текст сомнительный — пропускаю"
+                                    }
+                                }
+                            } finally {
+                                prepared?.recycle()
+                                crop.recycle()
                             }
                         }
                     } finally {
-                        prepared?.recycle()
-                        crop.recycle()
+                        frame.recycle()
                     }
-                } else status = "Не удаётся получить кадр с камеры"
-                if (pendingSpeech.isNotEmpty() && !speechBusy && ttsReady) {
+                } else {
+                    status = "Не удаётся получить кадр с камеры"
+                }
+
+                // History is only a log; speech is driven by the independent queue.
+                if (activeUtteranceId == null && pendingSpeech.isNotEmpty() && ttsReady) {
                     val next = pendingSpeech.removeAt(0)
-                    speechBusy = true
-                    val result = tts?.speak(next, TextToSpeech.QUEUE_FLUSH, null, "subtitle_${System.currentTimeMillis()}")
-                    if (result == TextToSpeech.ERROR) speechBusy = false
-                    status = "Озвучиваю русские субтитры"
+                    val utteranceId = "subtitle_${System.nanoTime()}"
+                    activeUtteranceId = utteranceId
+                    val result = tts?.speak(next, TextToSpeech.QUEUE_ADD, null, utteranceId)
+                    if (result == null || result == TextToSpeech.ERROR) {
+                        activeUtteranceId = null
+                        status = "Не удалось запустить озвучку"
+                    } else {
+                        status = "Отправлено на озвучку"
+                    }
                 }
                 delay(250)
             }
         } catch (error: Exception) {
-            status = "Ошибка обработки: \${error.message ?: error.javaClass.simpleName}"
+            status = "Ошибка обработки: ${error.message ?: error.javaClass.simpleName}"
             reading = false
         } finally {
             tess?.recycle()
