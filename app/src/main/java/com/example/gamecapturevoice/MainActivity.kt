@@ -20,7 +20,7 @@ import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
 import java.net.URL
 import com.mikimn.droiduvc.compose.*
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.*
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
