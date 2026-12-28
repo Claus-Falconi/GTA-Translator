@@ -183,7 +183,7 @@ private fun CaptureScreen() {
             while (reading) {
                 val frame = previewView?.getBitmap(960, 540)
                 if (frame != null) {
-                    val top = (frame.height * 0.56f).toInt()
+                    val top = (frame.height * 0.30f).toInt()
                     val subtitleFrame = Bitmap.createBitmap(
                         frame, 0, top, frame.width, (frame.height - top).coerceAtLeast(1)
                     )
@@ -211,10 +211,14 @@ private fun CaptureScreen() {
                         } else {
                             stableFrames = 0
                             candidate = ""
+                            sourceText = ""
+                            status = "Кадр получен, ищу субтитры…"
                         }
                     } finally {
                         subtitleFrame.recycle()
                     }
+                } else {
+                    status = "Не удаётся получить кадр с камеры"
                 }
                 delay(450)
             }
