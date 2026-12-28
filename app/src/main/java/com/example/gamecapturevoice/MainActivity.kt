@@ -47,6 +47,9 @@ private fun CaptureScreen() {
     var status by remember { mutableStateOf("Подключи карту захвата") }
     var sourceText by remember { mutableStateOf("") }
     var translatedText by remember { mutableStateOf("") }
+    var speechMode by remember { mutableStateOf("По очереди") }
+    val subtitleHistory = remember { mutableStateListOf<String>() }
+    val pendingSpeech = remember { mutableStateListOf<String>() }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -78,7 +81,7 @@ private fun CaptureScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("🎮 Game Capture Voice", style = MaterialTheme.typography.headlineSmall, color = Color.White)
-        Text("Захват игровых субтитров → перевод → русская озвучка", color = Color(0xFFAFBED0))
+        Text("Распознавание русских субтитров и озвучка", color = Color(0xFFAFBED0))
 
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF171F2B))) {
             Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -144,17 +147,25 @@ private fun CaptureScreen() {
                             )
                         ) { Text(if (reading) "ВЫКЛЮЧИТЬ ОЗВУЧКУ" else "ВКЛЮЧИТЬ ОЗВУЧКУ") }
                         Text("Состояние: $status", color = Color(0xFFAFBED0))
-                        if (sourceText.isNotBlank()) Text("Английский: $sourceText", color = Color.White)
-                        if (translatedText.isNotBlank()) Text("Русский: $translatedText", color = Color(0xFF9ED6B5))
+                        Text("Режим озвучки", color = Color.White)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = speechMode == "По очереди", onClick = { speechMode = "По очереди" }, label = { Text("По очереди") })
+                            FilterChip(selected = speechMode == "Последняя фраза", onClick = { speechMode = "Последняя фраза" }, label = { Text("Последняя фраза") })
+                        }
+                        if (sourceText.isNotBlank()) Text("Распознано: $sourceText", color = Color.White)
+                        Text("Ожидают озвучки: ${pendingSpeech.size}", color = Color(0xFF9ED6B5))
+                        pendingSpeech.forEach { Text("• $it", color = Color(0xFFAFBED0)) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("История", color = Color.White)
+                            TextButton(onClick = { subtitleHistory.clear() }) { Text("Очистить") }
+                        }
+                        subtitleHistory.take(20).forEach { Text(it, color = Color(0xFFAFBED0), style = MaterialTheme.typography.bodySmall) }
                     }
                 }
             }
         }
 
-        Text(
-            "При первом запуске нужен интернет для загрузки языковой модели перевода. После загрузки перевод работает на устройстве.",
-            color = Color(0xFFAFBED0), style = MaterialTheme.typography.bodySmall
-        )
+        Text("Русские субтитры распознаются напрямую, без перевода.", color = Color(0xFFAFBED0), style = MaterialTheme.typography.bodySmall)
     }
 
     LaunchedEffect(reading, previewView, ttsReady, device?.deviceId) {
@@ -212,6 +223,11 @@ private fun CaptureScreen() {
                         }
                     } finally { crop.recycle() }
                 } else status = "Не удаётся получить кадр с камеры"
+                if (pendingSpeech.isNotEmpty() && tts?.isSpeaking != true) {
+                    val next = pendingSpeech.removeAt(0)
+                    tts?.speak(next, TextToSpeech.QUEUE_FLUSH, null, "subtitle_${System.currentTimeMillis()}")
+                    status = "Озвучиваю русские субтитры"
+                }
                 delay(250)
             }
         } catch (error: Exception) {
