@@ -112,13 +112,25 @@ private fun CaptureScreen() {
                             Text("Ошибка UVC: ${state.message}", color = Color(0xFFFF8A80))
                         }
                         is UvcCameraState.Ready -> {
+                            var previewError by remember(state.camera) { mutableStateOf<String?>(null) }
                             Text("Видеопоток карты захвата", color = Color.White)
-                            UvcCameraPreview(
-                                camera = state.camera,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
-                            )
+                            if (state.modes.isEmpty()) {
+                                Text("Карта открыта, но нет поддерживаемых режимов видеопотока.", color = Color(0xFFFF8A80))
+                            } else {
+                                UvcCameraPreview(
+                                    camera = state.camera,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color.Black),
+                                    requestedMode = state.modes.first(),
+                                    onError = { _, error ->
+                                        previewError = error.message ?: error.javaClass.simpleName
+                                    }
+                                )
+                            }
+                            previewError?.let { message ->
+                                Text("Ошибка запуска видео: $message", color = Color(0xFFFF8A80))
+                            }
                             Text(
                                 "Поддерживаемые режимы: " + state.modes.joinToString { "${it.width}×${it.height} @ ${it.fps}fps ${it.format}" },
                                 color = Color(0xFFAFBED0),
