@@ -2,6 +2,7 @@ package com.example.gamecapturevoice
 
 import android.graphics.Bitmap
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.TextureView
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -62,6 +63,10 @@ private fun CaptureScreen() {
     val pendingSpeech = remember { mutableStateListOf<String>() }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
+    var speechBusy by remember { mutableStateOf(false) }
+    var ocrConfidence by remember { mutableStateOf(0) }
+    val currentSpeechMode by rememberUpdatedState(speechMode)
+    val currentSelectionRect by rememberUpdatedState(selectionRect)
     val context = androidx.compose.ui.platform.LocalContext.current
 
     DisposableEffect(context) {
@@ -71,6 +76,13 @@ private fun CaptureScreen() {
             if (result == TextToSpeech.SUCCESS) {
                 engine.language = Locale("ru", "RU")
                 engine.setSpeechRate(1.05f)
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) { speechBusy = true }
+                    override fun onDone(utteranceId: String?) { speechBusy = false }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) { speechBusy = false }
+                    override fun onError(utteranceId: String?, errorCode: Int) { speechBusy = false }
+                })
             }
         }
         tts = engine
@@ -214,6 +226,7 @@ private fun CaptureScreen() {
                             FilterChip(selected = speechMode == "Последняя фраза", onClick = { speechMode = "Последняя фраза" }, label = { Text("Последняя фраза") })
                         }
                         if (sourceText.isNotBlank()) Text("Распознано: $sourceText", color = Color.White)
+                        Text("Уверенность OCR: $ocrConfidence%", color = if (ocrConfidence >= 45) Color(0xFF9ED6B5) else Color(0xFFFFD27A), style = MaterialTheme.typography.bodySmall)
                         Text("Ожидают озвучки: ${pendingSpeech.size}", color = Color(0xFF9ED6B5))
                         pendingSpeech.forEach { Text("• $it", color = Color(0xFFAFBED0)) }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -259,10 +272,11 @@ private fun CaptureScreen() {
             while (reading) {
                 val frame = withContext(Dispatchers.Default) { previewView?.getBitmap(960, 540) }
                 if (frame != null) {
-                    val left = (selectionRect.left * frame.width).toInt().coerceIn(0, frame.width - 1)
-                    val top = (selectionRect.top * frame.height).toInt().coerceIn(0, frame.height - 1)
-                    val right = (selectionRect.right * frame.width).toInt().coerceIn(left + 1, frame.width)
-                    val bottom = (selectionRect.bottom * frame.height).toInt().coerceIn(top + 1, frame.height)
+                    val roi = currentSelectionRect
+                    val left = (roi.left * frame.width).toInt().coerceIn(0, frame.width - 1)
+                    val top = (roi.top * frame.height).toInt().coerceIn(0, frame.height - 1)
+                    val right = (roi.right * frame.width).toInt().coerceIn(left + 1, frame.width)
+                    val bottom = (roi.bottom * frame.height).toInt().coerceIn(top + 1, frame.height)
                     val crop = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
                     frame.recycle()
                     var prepared: Bitmap? = null
@@ -271,10 +285,13 @@ private fun CaptureScreen() {
                             val processed = prepareOcrBitmap(crop)
                             prepared = processed
                             api.setImage(processed)
-                            api.getUTF8Text().orEmpty().replace(Regex("\\s+"), " ").trim()
+                            val recognized = api.getUTF8Text().orEmpty().replace(Regex("\\s+"), " ").trim()
+                            recognized to api.meanConfidence
                         }
+                        val text = text.first
+                        ocrConfidence = text.second
                         sourceText = text
-                        if (text.length >= 2) {
+                        if (isUsableSubtitle(text, ocrConfidence)) {
                             if (text == candidate) stable++ else { candidate = text; stable = 1 }
                             if (stable >= 2 && text != lastDetected) {
                                 translatedText = text
@@ -282,7 +299,7 @@ private fun CaptureScreen() {
                                     subtitleHistory.add(0, text)
                                     if (subtitleHistory.size > 100) subtitleHistory.removeAt(subtitleHistory.lastIndex)
                                 }
-                                if (speechMode == "Последняя фраза") pendingSpeech.clear()
+                                if (currentSpeechMode == "Последняя фраза") pendingSpeech.clear()
                                 pendingSpeech.add(text)
                                 lastDetected = text
                                 status = "Распознано, ожидает озвучки"
@@ -290,18 +307,23 @@ private fun CaptureScreen() {
                         } else {
                             candidate = ""
                             stable = 0
-                            lastDetected = ""
-                            sourceText = ""
-                            status = "Ищу субтитры…"
+                            if (text.isBlank()) {
+                                lastDetected = ""
+                                status = "Ищу субтитры…"
+                            } else {
+                                status = "Текст сомнительный — пропускаю"
+                            }
                         }
                     } finally {
                         prepared?.recycle()
                         crop.recycle()
                     }
                 } else status = "Не удаётся получить кадр с камеры"
-                if (pendingSpeech.isNotEmpty() && tts?.isSpeaking != true) {
+                if (pendingSpeech.isNotEmpty() && !speechBusy && ttsReady) {
                     val next = pendingSpeech.removeAt(0)
-                    tts?.speak(next, TextToSpeech.QUEUE_ADD, null, "subtitle_${System.currentTimeMillis()}")
+                    speechBusy = true
+                    val result = tts?.speak(next, TextToSpeech.QUEUE_FLUSH, null, "subtitle_${System.currentTimeMillis()}")
+                    if (result == TextToSpeech.ERROR) speechBusy = false
                     status = "Озвучиваю русские субтитры"
                 }
                 delay(250)
@@ -313,6 +335,14 @@ private fun CaptureScreen() {
             tess?.recycle()
         }
     }
+}
+
+private fun isUsableSubtitle(text: String, confidence: Int): Boolean {
+    if (text.length < 3 || confidence < 30) return false
+    val letters = text.filter { it.isLetter() }
+    if (letters.length < 2) return false
+    val russianLetters = letters.count { it in 'А'..'Я' || it == 'Ё' || it in 'а'..'я' || it == 'ё' }
+    return russianLetters >= 2 && russianLetters.toFloat() / letters.length >= 0.55f
 }
 
 private fun prepareOcrBitmap(source: Bitmap): Bitmap {
