@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,7 +26,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
 import java.net.URL
@@ -39,9 +44,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = Color(0xFF75A7FF),
-                    background = Color(0xFF0D1219),
-                    surface = Color(0xFF171F2B)
+                    primary = Color(0xFFEDEDF0),
+                    onPrimary = Color(0xFF111214),
+                    secondaryContainer = Color(0xFF2A2C33),
+                    onSecondaryContainer = Color.White,
+                    background = Color(0xFF0E0F12),
+                    surface = Color(0xFF17181C)
                 )
             ) { CaptureScreen() }
         }
@@ -141,23 +149,26 @@ private fun CaptureScreen() {
     val device = devices.firstOrNull { it.deviceId.toString() == selectedDeviceId }
         ?: devices.firstOrNull()
 
-    val muted = Color(0xFF93A4BA)
+    val muted = Color(0xFF9A9CA5)
+    var editFemale by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF0D1219)).safeDrawingPadding()
+        modifier = Modifier.fillMaxSize().background(Color(0xFF0E0F12)).safeDrawingPadding()
             .verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column {
-            Text("Game Capture Voice", style = MaterialTheme.typography.headlineSmall, color = Color.White)
-            Text("Озвучка русских субтитров", color = muted)
-        }
+        Text(
+            "AURI", color = Color.White, style = MaterialTheme.typography.headlineMedium,
+            fontStyle = FontStyle.Italic, fontWeight = FontWeight.Light, letterSpacing = 3.sp
+        )
 
         if (device == null) {
-            Panel {
-                Text("Карта захвата не найдена", color = Color(0xFFFFD27A))
-                Text("Подключи её через USB-C OTG. Голоса можно настроить уже сейчас.", color = muted)
-            }
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp)).background(Color(0xFF17181C)),
+                contentAlignment = Alignment.Center
+            ) { Text("Подключи карту захвата через USB-C", color = muted) }
+            SubtitleCard(translatedText, false)
+            StartButton(reading = false, enabled = false) { }
         } else {
             if (devices.size > 1) {
                 Panel {
@@ -174,7 +185,7 @@ private fun CaptureScreen() {
             }
             val permission = rememberUsbPermission(device)
             if (!permission.granted) {
-                Button(onClick = permission.request, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                Button(onClick = permission.request, modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(18.dp)) {
                     Text("Разрешить доступ к карте")
                 }
             } else {
@@ -191,7 +202,7 @@ private fun CaptureScreen() {
                             Text("Нет поддерживаемых режимов видео.", color = Color(0xFFFF8A80))
                         } else {
                             BoxWithConstraints(
-                                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp))
+                                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp))
                             ) {
                                 UvcCameraPreview(
                                     camera = cameraState.camera,
@@ -235,6 +246,7 @@ private fun CaptureScreen() {
                                     )
                                 }
                             }
+                            SubtitleCard(translatedText, reading)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilledTonalButton(onClick = { selectingArea = true }, modifier = Modifier.weight(1f)) { Text("Выделить субтитры") }
                                 OutlinedButton(onClick = {
@@ -244,70 +256,65 @@ private fun CaptureScreen() {
                             }
                             if (selectingArea) Text("Проведи пальцем по картинке вокруг субтитров", color = Color(0xFFFFD27A))
                         }
-                        Button(
-                            onClick = {
-                                reading = !reading
-                                if (reading) status = "Запускаю распознавание…"
-                                else {
-                                    status = "Остановлено"
-                                    tts?.stop()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().height(60.dp),
-                            shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (reading) Color(0xFFB23B3B) else Color(0xFF1F9D63),
-                                contentColor = Color.White
-                            )
-                        ) { Text(if (reading) "■  Остановить" else "▶  Начать озвучку", style = MaterialTheme.typography.titleMedium) }
+                        StartButton(reading, enabled = true) {
+                            reading = !reading
+                            if (reading) status = "Запускаю распознавание…"
+                            else {
+                                status = "Остановлено"
+                                tts?.stop()
+                            }
+                        }
                     }
                 }
             }
         }
+
+        Text(
+            "●  $status", color = muted, style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+        )
 
         Panel {
-            Text(status, color = Color.White)
-            if (sourceText.isNotBlank()) Text("«$sourceText» · $ocrConfidence%", color = muted, style = MaterialTheme.typography.bodySmall)
-        }
-
-        Section("🎙  Голоса", startOpen = true) {
-            if (!ttsReady) Text("Голос загружается…", color = Color(0xFFFFD27A))
-            Text("Скорость чтения: ${"%.1f".format(speechRate)}×", color = Color.White)
-            Slider(
-                value = speechRate,
-                onValueChange = { speechRate = it },
-                onValueChangeFinished = { prefs.edit().putFloat("rate", speechRate).apply() },
-                valueRange = 0.8f..3.0f
-            )
-            listOf(false, true).forEach { female ->
-                val title = if (female) "Женский" else "Мужской"
-                val pitch = if (female) femalePitch else malePitch
-                Text("$title тон: ${"%.2f".format(pitch)}", color = Color.White)
-                Slider(
-                    value = pitch,
-                    onValueChange = { value -> if (female) { femalePitch = value } else { malePitch = value } },
-                    onValueChangeFinished = {
-                        prefs.edit().putFloat("male", malePitch).putFloat("female", femalePitch).apply()
-                    },
-                    valueRange = if (female) 0.9f..1.8f else 0.5f..1.1f
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { preview(female) }, enabled = ttsReady) { Text("▶ Прослушать") }
-                    if (voices.size > 1) {
-                        val index = voices.indexOfFirst { it.name == if (female) femaleVoice else maleVoice }
-                        OutlinedButton(onClick = {
-                            val name = voices[(index + 1) % voices.size].name
-                            if (female) femaleVoice = name else maleVoice = name
-                            prefs.edit().putString(if (female) "femaleVoice" else "maleVoice", name).apply()
-                            preview(female)
-                        }) { Text("Голос ${if (index < 0) "?" else (index + 1).toString()} из ${voices.size} ▸") }
-                    }
+            Text("Голоса", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Скорость  ${"%.2f".format(speechRate)}×", color = muted)
+                    Slider(
+                        value = speechRate,
+                        onValueChange = { speechRate = it },
+                        onValueChangeFinished = { prefs.edit().putFloat("rate", speechRate).apply() },
+                        valueRange = 0.8f..3.0f
+                    )
+                    Text("Тон  ${"%.2f".format(if (editFemale) femalePitch else malePitch)}", color = muted)
+                    Slider(
+                        value = if (editFemale) femalePitch else malePitch,
+                        onValueChange = { value -> if (editFemale) { femalePitch = value } else { malePitch = value } },
+                        onValueChangeFinished = {
+                            prefs.edit().putFloat("male", malePitch).putFloat("female", femalePitch).apply()
+                        },
+                        valueRange = if (editFemale) 0.9f..1.8f else 0.5f..1.1f
+                    )
+                }
+                Column(Modifier.width(130.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GenderButton("♂  Мужской", !editFemale) { editFemale = false }
+                    GenderButton("♀  Женский", editFemale) { editFemale = true }
                 }
             }
-
+            if (voices.size > 1) {
+                val index = voices.indexOfFirst { it.name == if (editFemale) femaleVoice else maleVoice }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                    val name = voices[(index + 1) % voices.size].name
+                    if (editFemale) femaleVoice = name else maleVoice = name
+                    prefs.edit().putString(if (editFemale) "femaleVoice" else "maleVoice", name).apply()
+                    preview(editFemale)
+                }) { Text("Голос ${if (index < 0) "?" else (index + 1).toString()} из ${voices.size} ▸") }
+            }
+            FilledTonalButton(onClick = { preview(editFemale) }, enabled = ttsReady, modifier = Modifier.fillMaxWidth()) {
+                Text(if (ttsReady) "▶  Прослушать" else "Голос загружается…")
+            }
         }
 
-        Section("⚙  Настройки") {
+        Section("⚙", "Настройки") {
             Text("Режим озвучки", color = Color.White)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = speechMode == "Последняя фраза", onClick = { speechMode = "Последняя фраза" }, label = { Text("Последняя фраза") })
@@ -323,23 +330,21 @@ private fun CaptureScreen() {
             }
         }
 
-        if (speakers.isNotEmpty()) {
-            Section("👥  Персонажи (${speakers.size})") {
-                Text("Нажми, чтобы сменить голос", color = muted)
-                speakers.keys.sorted().forEach { name ->
-                    val female = speakers[name] == true
-                    FilledTonalButton(
-                        onClick = {
-                            speakers[name] = !female
-                            prefs.edit().putBoolean("voice_$name", !female).apply()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("$name — ${if (female) "женский" else "мужской"}") }
-                }
+        Section("☻", "Персонажи") {
+            if (speakers.isEmpty()) Text("Появятся, когда в субтитрах будут имена", color = muted)
+            speakers.keys.sorted().forEach { name ->
+                val female = speakers[name] == true
+                FilledTonalButton(
+                    onClick = {
+                        speakers[name] = !female
+                        prefs.edit().putBoolean("voice_$name", !female).apply()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("$name — ${if (female) "женский" else "мужской"}") }
             }
         }
 
-        Section("🕘  История") {
+        Section("◷", "История") {
             TextButton(onClick = { subtitleHistory.clear() }) { Text("Очистить") }
             subtitleHistory.take(20).forEach { Text(it, color = muted, style = MaterialTheme.typography.bodySmall) }
         }
@@ -477,26 +482,77 @@ private fun CaptureScreen() {
 private fun Panel(content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF171F2B))
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF17181C)),
+        border = BorderStroke(1.dp, Color(0x1FFFFFFF))
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
 
 @Composable
-private fun Section(title: String, startOpen: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    var open by remember { mutableStateOf(startOpen) }
+private fun Section(icon: String, title: String, content: @Composable ColumnScope.() -> Unit) {
+    var open by remember { mutableStateOf(false) }
     Panel {
-        Row(
-            Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+            Text(icon, Modifier.width(36.dp), color = Color.White, style = MaterialTheme.typography.titleLarge)
             Text(title, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleMedium)
-            Text(if (open) "▲" else "▼", color = Color(0xFF93A4BA))
+            Text(if (open) "⌄" else "›", color = Color(0xFF9A9CA5), style = MaterialTheme.typography.titleLarge)
         }
         if (open) content()
     }
+}
+
+@Composable
+private fun SubtitleCard(text: String, active: Boolean) {
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text.ifBlank { "Здесь появятся субтитры" }, Modifier.weight(1f),
+                color = if (text.isBlank()) Color(0xFF9A9CA5) else Color.White
+            )
+            Canvas(Modifier.padding(start = 12.dp).size(28.dp)) {
+                listOf(0.3f, 0.7f, 1f, 0.55f, 0.35f).forEachIndexed { i, level ->
+                    val x = size.width * (i + 0.5f) / 5
+                    val half = size.height * level / 2
+                    drawLine(
+                        if (active) Color.White else Color(0xFF55575F),
+                        Offset(x, size.height / 2 - half), Offset(x, size.height / 2 + half),
+                        strokeWidth = 2.dp.toPx()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StartButton(reading: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().height(64.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (reading) Color(0xFFB23B3B) else Color(0xFFEDEDF0),
+            contentColor = if (reading) Color.White else Color(0xFF111214)
+        )
+    ) { Text(if (reading) "■  Остановить" else "🎙  Начать озвучку", style = MaterialTheme.typography.titleMedium) }
+}
+
+@Composable
+private fun GenderButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(56.dp),
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp),
+        border = BorderStroke(1.dp, if (selected) Color.White else Color(0x33FFFFFF)),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (selected) Color(0xFF2A2C33) else Color.Transparent,
+            contentColor = Color.White
+        )
+    ) { Text(label) }
 }
 
 private fun readWords(api: TessBaseAPI): String {
