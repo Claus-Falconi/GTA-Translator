@@ -334,6 +334,13 @@ private fun CaptureScreen() {
                     GenderButton("♀  Женский", editFemale) { editFemale = true }
                 }
             }
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(
+                    "Ваш номер: " + android.provider.Settings.Secure.getString(
+                        hostView.context.contentResolver, android.provider.Settings.Secure.ANDROID_ID),
+                    color = muted
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Онлайн-голоса (нужен интернет)", Modifier.weight(1f), color = Color.White)
                 Switch(checked = onlineVoices, onCheckedChange = {
