@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
                     background = Color(0xFF0E0F12),
                     surface = Color(0xFF17181C)
                 )
-            ) { CaptureScreen() }
+            ) { AccessGate { CaptureScreen() } }
         }
     }
 }
@@ -426,6 +426,8 @@ private fun CaptureScreen() {
             status = "Распознаю русские субтитры"
             var candidate = ""
             var lastSpoken = ""
+            // Что и когда озвучено: чтобы не повторять мигающее слово.
+            val spokenAt = LinkedHashMap<String, Long>()
             var emptyFrames = 0
             var previousPixels: IntArray? = null
             var previousWords = ""
@@ -496,9 +498,21 @@ private fun CaptureScreen() {
                                 if (isUsableSubtitle(text, confidence)) {
                                     emptyFrames = 0
                                     // Уверенный текст читаем сразу, сомнительный ждёт второго похожего кадра.
-                                    val confirmed = confidence >= 75 || similarity(text, candidate) >= 0.8f
+                                    // Короткому слову нужны два похожих кадра подряд.
+                                    val short = text.count { it.isLetter() } < 8
+                                    val confirmed = (!short && confidence >= 75) || similarity(text, candidate) >= 0.7f
                                     candidate = text
-                                    if (confirmed && similarity(text, lastSpoken) < 0.8f) acceptSubtitle(text)
+                                    if (confirmed) {
+                                        val now = android.os.SystemClock.elapsedRealtime()
+                                        spokenAt.values.removeAll { now - it > 10_000 }
+                                        val limit = if (short) 0.6f else 0.8f
+                                        val old = spokenAt.keys.firstOrNull { similarity(text, it) >= limit }
+                                        if (old != null) spokenAt[old] = now
+                                        else if (similarity(text, lastSpoken) < 0.8f) {
+                                            spokenAt[text] = now
+                                            acceptSubtitle(text)
+                                        }
+                                    }
                                 } else if (text.isBlank()) {
                                     subtitleGone()
                                 } else {
