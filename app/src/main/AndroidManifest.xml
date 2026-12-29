@@ -4,7 +4,8 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
     <application
         android:allowBackup="true"
-        android:label="Game Capture Voice"
+        android:label="AURI"
+        android:icon="@drawable/ic_auri"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
