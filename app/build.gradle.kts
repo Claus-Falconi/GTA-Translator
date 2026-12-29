@@ -13,6 +13,16 @@ android {
         versionCode = 3
         versionName = "0.3"
     }
+    // Постоянная подпись: номер устройства и обновление поверх не меняются между сборками.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("auri.keystore")
+            storeType = "pkcs12"
+            storePassword = "auri-sign"
+            keyAlias = "auri"
+            keyPassword = "auri-sign"
+        }
+    }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
