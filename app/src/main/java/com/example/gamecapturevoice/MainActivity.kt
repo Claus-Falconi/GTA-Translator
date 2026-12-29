@@ -90,8 +90,11 @@ private fun CaptureScreen() {
             }
         }
     }
+    var onlineVoices by remember { mutableStateOf(prefs.getBoolean("online", false)) }
     var maleVoice by remember { mutableStateOf(prefs.getString("maleVoice", null)) }
     var femaleVoice by remember { mutableStateOf(prefs.getString("femaleVoice", null)) }
+    var maleNetVoice by remember { mutableStateOf(prefs.getString("maleNetVoice", null)) }
+    var femaleNetVoice by remember { mutableStateOf(prefs.getString("femaleNetVoice", null)) }
     val currentWhiteFilter by rememberUpdatedState(whiteFilter)
     val currentStopOnHide by rememberUpdatedState(stopOnHide)
     val hostView = androidx.compose.ui.platform.LocalView.current
@@ -124,21 +127,52 @@ private fun CaptureScreen() {
     }
     LaunchedEffect(speechRate, ttsReady) { if (ttsReady) tts?.setSpeechRate(speechRate) }
 
-    // Русские офлайн-голоса выбранного в телефоне синтезатора.
-    val voices = remember(ttsReady) {
+    // Русские голоса выбранного в телефоне синтезатора: офлайн и онлайн.
+    val allVoices = remember(ttsReady) {
         runCatching {
             tts?.voices.orEmpty()
-                .filter { it.locale.language.startsWith("ru") && !it.isNetworkConnectionRequired }
+                .filter { it.locale.language.startsWith("ru") }
                 .sortedBy { it.name }
         }.getOrDefault(emptyList())
     }
-    fun speakAs(female: Boolean?, text: String, mode: Int): Int? {
-        val engine = tts ?: return null
-        val voiceName = if (female == true) femaleVoice else maleVoice
-        voices.firstOrNull { it.name == voiceName }?.let { engine.setVoice(it) }
+    val offlineVoices = allVoices.filter { !it.isNetworkConnectionRequired }
+    val networkVoices = allVoices.filter { it.isNetworkConnectionRequired }
+    // Функции, а не значения: переключатель должен действовать и во время чтения.
+    fun isOnline() = onlineVoices && networkVoices.isNotEmpty()
+    fun currentVoices() = if (isOnline()) networkVoices else offlineVoices
+    val voices = currentVoices()
+    // id фразы -> как повторить её офлайн.
+    val retries = remember { java.util.concurrent.ConcurrentHashMap<String, () -> Unit>() }
+    fun selectedVoice(female: Boolean): String? =
+        if (isOnline()) { if (female) femaleNetVoice else maleNetVoice }
+        else { if (female) femaleVoice else maleVoice }
+    fun speakWith(engine: TextToSpeech, female: Boolean?, text: String, mode: Int, id: String, list: List<android.speech.tts.Voice>, name: String?): Int {
+        (list.firstOrNull { it.name == name } ?: list.firstOrNull())?.let { engine.setVoice(it) }
         engine.setPitch(if (female == null) 1.0f else if (female) femalePitch else malePitch)
         engine.setSpeechRate(speechRate)
-        return engine.speak(text, mode, null, "subtitle_${System.nanoTime()}")
+        return engine.speak(text, mode, null, id)
+    }
+    fun speakAs(female: Boolean?, text: String, mode: Int): Int? {
+        val engine = tts ?: return null
+        val id = "subtitle_${System.nanoTime()}"
+        // Если онлайн-голос не ответил (нет сети), повторяем ту же фразу офлайн.
+        if (mode == TextToSpeech.QUEUE_FLUSH) retries.clear()
+        if (isOnline()) {
+            retries[id] = {
+                speakWith(engine, female, text, TextToSpeech.QUEUE_ADD, "offline_$id",
+                    offlineVoices, if (female == true) femaleVoice else maleVoice)
+            }
+        }
+        engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) { utteranceId?.let { retries.remove(it) } }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                val retry = utteranceId?.let { retries.remove(it) } ?: return
+                hostView.post { retry() }
+            }
+        })
+        return speakWith(engine, female, text, mode, id, currentVoices(), selectedVoice(female == true))
     }
     fun preview(female: Boolean) {
         val sample = if (female) "Привет, это женский голос. Поехали отсюда!"
@@ -300,14 +334,30 @@ private fun CaptureScreen() {
                     GenderButton("♀  Женский", editFemale) { editFemale = true }
                 }
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Онлайн-голоса (нужен интернет)", Modifier.weight(1f), color = Color.White)
+                Switch(checked = onlineVoices, onCheckedChange = {
+                    tts?.stop()
+                    onlineVoices = it
+                    prefs.edit().putBoolean("online", it).apply()
+                })
+            }
+            if (onlineVoices && ttsReady && networkVoices.isEmpty()) {
+                Text("Онлайн-голосов не найдено. Выбери в телефоне синтезатор Google.", color = muted)
+            }
             if (voices.size > 1) {
-                val index = voices.indexOfFirst { it.name == if (editFemale) femaleVoice else maleVoice }
+                val index = voices.indexOfFirst { it.name == selectedVoice(editFemale) }.coerceAtLeast(0)
                 OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     val name = voices[(index + 1) % voices.size].name
-                    if (editFemale) femaleVoice = name else maleVoice = name
-                    prefs.edit().putString(if (editFemale) "femaleVoice" else "maleVoice", name).apply()
+                    val key = when {
+                        isOnline() && editFemale -> { femaleNetVoice = name; "femaleNetVoice" }
+                        isOnline() -> { maleNetVoice = name; "maleNetVoice" }
+                        editFemale -> { femaleVoice = name; "femaleVoice" }
+                        else -> { maleVoice = name; "maleVoice" }
+                    }
+                    prefs.edit().putString(key, name).apply()
                     preview(editFemale)
-                }) { Text("Голос ${if (index < 0) "?" else (index + 1).toString()} из ${voices.size} ▸") }
+                }) { Text("Голос ${index + 1} из ${voices.size} ▸") }
             }
             FilledTonalButton(onClick = { preview(editFemale) }, enabled = ttsReady, modifier = Modifier.fillMaxWidth()) {
                 Text(if (ttsReady) "▶  Прослушать" else "Голос загружается…")
