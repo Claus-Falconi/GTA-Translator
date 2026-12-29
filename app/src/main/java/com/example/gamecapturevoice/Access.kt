@@ -2,6 +2,7 @@ package com.example.gamecapturevoice
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -90,12 +91,43 @@ private fun check(context: Context): String? {
     }
 }
 
+// Новая версия: номер сборки в version.txt, файл AURI.apk в Releases.
+private const val VERSION_URL = "https://raw.githubusercontent.com/Claus-Falconi/auri-access/main/version.txt"
+private const val APK_URL = "https://github.com/Claus-Falconi/auri-access/releases/latest/download/AURI.apk"
+
+private fun hasUpdate(context: Context): Boolean = runCatching {
+    val http = URL(VERSION_URL).openConnection() as HttpURLConnection
+    http.connectTimeout = 8000
+    http.readTimeout = 8000
+    val latest = http.inputStream.bufferedReader().use { it.readText() }.trim().toLong()
+    @Suppress("DEPRECATION")
+    val installed = context.packageManager.getPackageInfo(context.packageName, 0).versionCode
+    latest > installed
+}.getOrDefault(false)
+
+@Composable
+private fun UpdateDialog() {
+    val context = LocalContext.current
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { show = withContext(Dispatchers.IO) { hasUpdate(context) } }
+    if (show) AlertDialog(
+        onDismissRequest = { show = false },
+        title = { Text("Вышла новая версия") },
+        confirmButton = {
+            TextButton(onClick = {
+                show = false
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(APK_URL)))
+            }) { Text("Обновить") }
+        },
+        dismissButton = { TextButton(onClick = { show = false }) { Text("Позже") } }
+    )
+}
+
 @Composable
 fun AccessGate(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val id = remember { deviceId(context) }
     val clipboard = LocalClipboardManager.current
-    var name by remember { mutableStateOf("") }
     var attempt by remember { mutableStateOf(0) }
     var allowed by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Проверяю доступ…") }
@@ -109,6 +141,8 @@ fun AccessGate(content: @Composable () -> Unit) {
         }
     }
 
+    UpdateDialog()
+
     if (allowed) {
         content()
     } else {
@@ -116,22 +150,10 @@ fun AccessGate(content: @Composable () -> Unit) {
             Modifier.fillMaxSize().background(Color(0xFF0E0F12)).safeDrawingPadding().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, androidx.compose.ui.Alignment.CenterVertically)
         ) {
-            Text("Ваш номер", color = Color.White)
+            Text("Ваш идентификатор", color = Color.White)
             Text(id, color = Color.White, style = MaterialTheme.typography.titleLarge)
             Button(onClick = { clipboard.setText(AnnotatedString(id)) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Скопировать номер")
-            }
-            OutlinedTextField(
-                value = name, onValueChange = { name = it.replace("\n", " ") }, singleLine = true,
-                label = { Text("Ваше имя") }, modifier = Modifier.fillMaxWidth()
-            )
-            Button(onClick = {
-                // Готовая строка для list.txt: владельцу остаётся вписать срок.
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, "$id = 0 # ${name.trim()}")
-                context.startActivity(Intent.createChooser(send, "Отправить владельцу"))
-            }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-                Text("Отправить номер владельцу")
+                Text("Скопировать идентификатор")
             }
             Button(onClick = { message = "Проверяю доступ…"; attempt++ }, modifier = Modifier.fillMaxWidth()) {
                 Text("Проверить ещё раз")
