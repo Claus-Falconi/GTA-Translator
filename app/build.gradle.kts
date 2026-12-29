@@ -10,7 +10,7 @@ android {
         applicationId = "com.example.gamecapturevoice"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1000
         versionName = "0.3"
     }
     // Постоянная подпись: номер устройства и обновление поверх не меняются между сборками.
